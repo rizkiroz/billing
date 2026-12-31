@@ -1,21 +1,44 @@
 {
   "name": "KYARRO Billing",
   "short_name": "KYARRO",
+  "id": "/billing/",
   "start_url": "/billing/",
   "scope": "/billing/",
   "display": "standalone",
+  "orientation": "portrait",
+  "lang": "id",
+  "dir": "ltr",
+  "description": "Aplikasi billing internet KYARRO untuk rekap tagihan pelanggan, status pembayaran, dan struk digital.",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
   "icons": [
     {
       "src": "/billing/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/billing/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/billing/screenshots/mobile-home.png",
+      "sizes": "1080x1920",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Tampilan beranda dan daftar tagihan di ponsel"
+    },
+    {
+      "src": "/billing/screenshots/desktop-recap.png",
+      "sizes": "1920x1080",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Tampilan rekap billing di layar lebar"
     }
   ]
 }
