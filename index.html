@@ -13,11 +13,13 @@
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     window.__oneSignalReady = new Promise((resolve) => {
       OneSignalDeferred.push(async function (OneSignal) {
-        await OneSignal.init({
-          appId: "4073d805-ea6f-4fb6-a951-e15c78e31fe2",
-          serviceWorkerParam: { scope: "/billing/push/onesignal/" },
-          serviceWorkerPath: "push/onesignal/OneSignalSDKWorker.js"
-        });
+        try {
+          await OneSignal.init({
+            appId: "4073d805-ea6f-4fb6-a951-e15c78e31fe2",
+            serviceWorkerParam: { scope: "/billing/push/onesignal/" },
+            serviceWorkerPath: "push/onesignal/OneSignalSDKWorker.js"
+          });
+        } catch (_) {}
         resolve(OneSignal);
       });
     });
@@ -271,14 +273,14 @@
     <div class="bg-slate-900/80 backdrop-blur border border-white/10 text-slate-300 rounded-2xl px-4 py-3.5 text-center text-xs space-y-1">
       <p>&copy; <span id="copyrightYear">2026</span> <strong id="footerCopyrightNama" class="text-white">KYARRO</strong>. Hak cipta dilindungi.</p>
       <p class="text-[11px] text-slate-400">
-        Sistem Billing Internet &bull; <span id="appVersion">v1.0.23-pwa</span> &bull;
+        Sistem Billing Internet &bull; <span id="appVersion">v1.0.24-pwa</span> &bull;
         <a id="linkWaAdmin" href="#" target="_blank" rel="noopener" class="text-cyan-400 hover:underline font-medium pointer-events-none opacity-50">Bantuan Admin WA</a> &bull;
         <a id="linkEmailAdmin" href="#" class="text-cyan-400 hover:underline font-medium pointer-events-none opacity-50">Email Admin</a>
       </p>
     </div>
   </footer>
 
-  <!-- MODALS (identik dengan versi Apps Script Anda) -->
+  <!-- MODALS -->
   <div id="modalLoginAdmin" style="display: none;" class="fixed inset-0 bg-black/70 items-center justify-center p-3 no-print z-50">
     <div class="bg-white rounded-xl p-4 w-full max-w-[300px] shadow-2xl">
       <h3 class="font-extrabold text-sm mb-0.5">Login Admin</h3>
@@ -530,17 +532,33 @@
       adminTerautentikasi = false;
     }
 
+    function extractList_(res) {
+      if (Array.isArray(res)) return res;
+      if (res && Array.isArray(res.data)) return res.data;
+      if (res && Array.isArray(res.items)) return res.items;
+      return [];
+    }
+    function extractConfig_(res) {
+      if (!res || typeof res !== 'object') return null;
+      if (res.config && typeof res.config === 'object') return res.config;
+      if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) return res.data;
+      if (res.namaBilling || res.logoDataUrl || res.warnaTema) return res;
+      return null;
+    }
+
     async function fetchJson(url, options) {
       const res = await fetch(url, options);
       const raw = await res.text();
       let parsed = raw;
-      try { parsed = JSON.parse(raw); } catch {}
+      try { parsed = JSON.parse(raw); } catch {
+        throw new Error('Respons bukan JSON (cek izin akses Web App Apps Script).');
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return parsed;
     }
 
     async function apiGet(action, params = {}) {
-      const qs = new URLSearchParams({ action, ...params });
+      const qs = new URLSearchParams({ action, _t: String(Date.now()), ...params });
       return fetchJson(`${APPS_SCRIPT_URL}?${qs.toString()}`);
     }
 
@@ -596,11 +614,6 @@
       ['tBulanSelect', 'tBulanAkhirSelect', 'mBulanSelect', 'mBulanAkhirSelect', 'mdBulanSelect'].forEach(id => {
         const sel = el(id); if (sel) sel.value = bulanSekarang;
       });
-    }
-    function getPeriodeDropdown(bulanId, tahunId) {
-      const bln = (el(bulanId) && el(bulanId).value) || '';
-      const thn = (el(tahunId) && el(tahunId).value) || '';
-      return bln && thn ? `${bln} ${thn}` : '';
     }
     function hitungDurasiPeriode(blnMulai, thnMulai, blnAkhir, thnAkhir) {
       const idxMulai = NAMA_BULAN.indexOf(blnMulai), idxAkhir = NAMA_BULAN.indexOf(blnAkhir);
@@ -673,17 +686,6 @@
       if (!isNaN(d.getTime()) && /GMT|UTC|Dec|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov/i.test(s)) return `${NAMA_BULAN[d.getMonth()]} ${d.getFullYear()}`;
       return s.replace(/\s*\d{1,2}:\d{2}(?::\d{2})?\s*GMT[+-]\d{4}.*$/i, '').trim();
     }
-    function buildRentangBulan(bulanMulai, durasiBulan) {
-      const durasi = Math.max(1, Math.min(12, Number(durasiBulan || 1)));
-      const clean = String(bulanMulai || '').trim();
-      if (durasi === 1) return clean || '1 bulan';
-      const m = clean.match(/^([A-Za-z]+)\s+(\d{4})$/);
-      if (!m) return clean ? `${clean} (${durasi} bln)` : `${durasi} bulan`;
-      const idx = NAMA_BULAN.findIndex(b => b.toLowerCase() === m[1].toLowerCase());
-      if (idx === -1) return `${clean} (${durasi} bln)`;
-      const thn = Number(m[2]), endTotal = idx + durasi - 1;
-      return `${NAMA_BULAN[idx]} ${thn} – ${NAMA_BULAN[endTotal % 12]} ${thn + Math.floor(endTotal / 12)} (${durasi} bln)`;
-    }
     function getDaftarBulanPeriode(periode) {
       const s = formatPeriodeUI(periode);
       const mExplicit = s.match(/^([A-Za-z]+)\s+(\d{4})\s*[–—-]\s*([A-Za-z]+)\s+(\d{4})(?:\s*\((\d+)\s*bln\))?$/i);
@@ -700,9 +702,6 @@
     function getPeriodeEfektif(item) {
       const raw = formatPeriodeUI(item.bulan);
       return { label: raw, sub: getDaftarBulanPeriode(raw) };
-    }
-    function getWaktuSekarangIndo() {
-      return new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(',', '');
     }
     function isFeeInvoice(t) { return Boolean(t && (t.isFeeInvoice || String(t.idTagihan || '').toUpperCase().endsWith('-FEE'))); }
     function getRincianPokokDanLain(t) {
@@ -750,13 +749,27 @@
       const list = banks && banks.length ? banks : [{ namaBank: 'Bank BCA', noRekening: '', atasNama: '' }];
       el('listBankInputs').innerHTML = list.map(b => `<div class="grid grid-cols-12 gap-1.5 bank-row"><input value="${escapeHtml(b.namaBank||'')}" placeholder="Bank" class="col-span-4 border p-2 rounded-lg text-xs b-nama"><input value="${escapeHtml(b.noRekening||'')}" placeholder="No. Rekening" class="col-span-4 border p-2 rounded-lg text-xs b-rek"><input value="${escapeHtml(b.atasNama||'')}" placeholder="Atas Nama" class="col-span-3 border p-2 rounded-lg text-xs b-an"><button type="button" class="col-span-1 text-rose-600 font-bold text-xs btn-del-bank">×</button></div>`).join('');
     }
+    function collectBanksFromUI() {
+      return [...document.querySelectorAll('#listBankInputs .bank-row')].map(r => ({
+        namaBank: r.querySelector('.b-nama').value.trim(),
+        noRekening: r.querySelector('.b-rek').value.trim(),
+        atasNama: r.querySelector('.b-an').value.trim()
+      })).filter(b => b.namaBank || b.noRekening || b.atasNama);
+    }
+    function fileToDataUrl(file, maxBytes, cb) {
+      if (!file) return;
+      if (file.size > maxBytes) return alert('Ukuran file terlalu besar.');
+      const reader = new FileReader();
+      reader.onload = () => cb(String(reader.result || ''));
+      reader.readAsDataURL(file);
+    }
 
     async function linkCustomerPush(customerId, subscriptionIdOverride = '') {
       if (!customerId) return;
       try {
         const OneSignal = await window.__oneSignalReady;
-        await OneSignal.login(String(customerId));
-        const subId = subscriptionIdOverride || OneSignal.User?.PushSubscription?.id || '';
+        if (OneSignal && typeof OneSignal.login === 'function') await OneSignal.login(String(customerId));
+        const subId = subscriptionIdOverride || OneSignal?.User?.PushSubscription?.id || '';
         if (!hasGas()) {
           await apiPost('save_subscription', { customerId: String(customerId), subscriptionId: subId }, false);
         }
@@ -766,13 +779,19 @@
     function loadConfig() {
       if (hasGas()) {
         google.script.run.withFailureHandler(onErr).withSuccessHandler(cfg => {
-          if (!cfg) return; billingCfg = cfg; logoDraft = cfg.logoDataUrl || ''; hapusLogoFlag = false; bgDraft = cfg.bgDataUrl || ''; hapusBgFlag = false; applyConfigToUI();
+          if (!cfg) return; billingCfg = { ...billingCfg, ...cfg }; logoDraft = cfg.logoDataUrl || ''; hapusLogoFlag = false; bgDraft = cfg.bgDataUrl || ''; hapusBgFlag = false; applyConfigToUI();
         }).getBillingConfig();
         return;
       }
       apiGet('config_public').then(res => {
-        if (res && res.config) { billingCfg = { ...billingCfg, ...res.config }; applyConfigToUI(); }
-      }).catch(onErr);
+        const cfg = extractConfig_(res);
+        if (cfg) {
+          billingCfg = { ...billingCfg, ...cfg };
+          logoDraft = billingCfg.logoDataUrl || ''; hapusLogoFlag = false;
+          bgDraft = billingCfg.bgDataUrl || ''; hapusBgFlag = false;
+          applyConfigToUI();
+        }
+      }).catch(err => setBanner('Config gagal dimuat: ' + (err.message || err)));
     }
 
     function loadAllData() {
@@ -784,19 +803,18 @@
         google.script.run.withFailureHandler(onErr).withSuccessHandler(r => { dataModal = r || []; renderModal(); }).getModal();
         return;
       }
-      Promise.all([
-        apiGet('pelanggan').catch(() => ({ data: [] })),
-        apiGet('list').catch(() => ({ data: [] })),
-        apiGet('pembayaran').catch(() => ({ data: [] })),
-        apiGet('rekap').catch(() => ({ data: [] })),
-        apiGet('modal').catch(() => ({ data: [] }))
-      ]).then(([plg, tag, bay, rek, mdl]) => {
-        dataPelanggan = plg.data || []; renderPelanggan();
-        dataTagihan = tag.data || []; renderTagihan();
-        dataPembayaran = bay.data || []; renderPembayaran();
-        dataRekap = rek.data || []; renderRekap();
-        dataModal = mdl.data || []; renderModal();
-      }).catch(onErr);
+      const jobs = [
+        ['pelanggan', r => { dataPelanggan = extractList_(r); renderPelanggan(); }],
+        ['list',      r => { dataTagihan = extractList_(r); renderTagihan(); }],
+        ['pembayaran',r => { dataPembayaran = extractList_(r); renderPembayaran(); }],
+        ['rekap',     r => { dataRekap = extractList_(r); renderRekap(); }],
+        ['modal',     r => { dataModal = extractList_(r); renderModal(); }]
+      ];
+      jobs.forEach(([action, apply]) => {
+        apiGet(action).then(apply).catch(err => {
+          setBanner('Sebagian data gagal dimuat (' + action + '): ' + (err.message || err));
+        });
+      });
     }
 
     function renderPelanggan() {
@@ -808,23 +826,12 @@
       });
     }
 
-    function getRingkasanTunggakan(sourceList, idPelanggan, idTagihanKecuali, namaPelanggan) {
-      const targetPlg = String(idPelanggan || '').trim().toLowerCase();
-      const targetNama = String(namaPelanggan || '').trim().toLowerCase();
-      const excludeInv = String(idTagihanKecuali || '').trim().toLowerCase();
-      const items = (sourceList || []).filter(t => {
-        const status = String(t.status || '').trim();
-        if (status !== 'Belum Bayar' && status !== 'Sebagian') return false;
-        const matchPlg = (targetPlg && String(t.idPelanggan || '').trim().toLowerCase() === targetPlg) || (targetNama && String(t.nama || '').trim().toLowerCase() === targetNama);
-        if (!matchPlg) return false;
-        const sisa = t.sisa !== undefined ? parseNominalAman(t.sisa) : Math.max(0, parseNominalAman(t.nominal) - parseNominalAman(t.dibayar || 0));
-        if (sisa <= 0) return false;
-        return !(excludeInv && String(t.idTagihan || '').trim().toLowerCase() === excludeInv && status === 'Lunas');
-      });
+    function getTunggakanPelanggan(idPlg) {
+      const target = String(idPlg || '').trim().toLowerCase();
+      const items = (dataTagihan || []).filter(t => (t.status === 'Belum Bayar' || t.status === 'Sebagian') && String(t.idPelanggan || '').trim().toLowerCase() === target);
       const total = items.reduce((acc, t) => acc + (t.sisa !== undefined ? parseNominalAman(t.sisa) : Math.max(0, parseNominalAman(t.nominal) - parseNominalAman(t.dibayar || 0))), 0);
       return { items, total };
     }
-    function getTunggakanPelanggan(idPlg) { return getRingkasanTunggakan(dataTagihan, idPlg, '', ''); }
     function getTagihanAktifPelanggan(idPelanggan, namaPelanggan) {
       const plgKey = String(idPelanggan || '').trim().toLowerCase(), namaKey = String(namaPelanggan || '').trim().toLowerCase();
       return (dataTagihan || []).filter(t => (t.status === 'Belum Bayar' || t.status === 'Sebagian') && ((plgKey && String(t.idPelanggan || '').trim().toLowerCase() === plgKey) || (namaKey && String(t.nama || '').trim().toLowerCase() === namaKey)));
@@ -862,6 +869,7 @@
       const gabung = el('tGabungTunggakan') && el('tGabungTunggakan').checked ? tunggakanPlgDipilih : 0;
       const totalPokokForm = pokok + gabung;
       el('tNominal').value = totalPokokForm > 0 ? totalPokokForm : '';
+      if (el('tRentangPreview')) el('tRentangPreview').textContent = 'Rentang: ' + (info.label || '-');
       if (el('tPreviewRumus')) el('tPreviewRumus').textContent = `Invoice Pokok: ${rp(totalPokokForm)}` + (biayaLain > 0 ? ` • Invoice Biaya Lain (-FEE): ${rp(biayaLain)}` : '');
     }
     function renderListTunggakan() {
@@ -929,7 +937,10 @@
 
       if (!hasGas() && getAdminToken()) adminTerautentikasi = true;
 
-      el('btnModeAdmin').addEventListener('click', () => { if (!adminTerautentikasi) { el('inputAdminPin').value = ''; openModal('modalLoginAdmin'); } else { terapkanMode('admin'); loadAllData(); } });
+      el('btnModeAdmin').addEventListener('click', () => {
+        if (!adminTerautentikasi) { el('inputAdminPin').value = ''; openModal('modalLoginAdmin'); }
+        else { terapkanMode('admin'); loadAllData(); }
+      });
       el('btnModePlg').addEventListener('click', () => terapkanMode('pelanggan'));
       el('btnLogoutAdmin').addEventListener('click', async () => {
         if (!hasGas()) { try { await apiPost('admin_logout', {}, true); } catch (_) {} clearAdminToken(); }
@@ -944,7 +955,7 @@
       el('btnAktifkanPushPlg').addEventListener('click', async () => {
         try {
           const OneSignal = await window.__oneSignalReady;
-          await OneSignal.Slidedown.promptPush();
+          if (OneSignal?.Slidedown?.promptPush) await OneSignal.Slidedown.promptPush();
           const idPlg = activePelangganPortal?.id || '';
           if (idPlg) await linkCustomerPush(idPlg);
           alert('Notifikasi push aktif.');
@@ -984,12 +995,23 @@
           el('plgListBayar').innerHTML = (res.pembayaran || []).map(b => `<div class="flex justify-between border-b pb-2"><div><p class="font-semibold">${escapeHtml(getPeriodeEfektif(b).label)} - ${rp(b.nominal)}</p><p class="text-xs text-slate-500">${formatTanggalWaktuSingkat(b.tglBayar)} • ${escapeHtml(b.metode)}</p></div></div>`).join('') || '<p class="text-slate-500">Belum ada pembayaran.</p>';
           await linkCustomerPush(res.pelanggan.id);
         };
-        if (hasGas()) {
-          google.script.run.withFailureHandler(onErr).withSuccessHandler(onResult).cekPelangganByWA(wa);
-        } else {
-          apiGet('cek_wa', { wa }).then(onResult).catch(onErr);
-        }
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(onResult).cekPelangganByWA(wa);
+        else apiGet('cek_wa', { wa }).then(onResult).catch(onErr);
       });
+
+      el('formPelanggan').addEventListener('submit', async e => {
+        e.preventDefault();
+        const p = { nama: el('pNama').value, nowa: el('pWa').value, paket: el('pPaket').value, harga: parseNominalAman(el('pHarga').value), jatuhTempo: Number(el('pJatuh').value) };
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(() => { closeModal('modalPelanggan'); e.target.reset(); loadAllData(); }).tambahPelanggan(p);
+        else { try { await apiPost('tambah_pelanggan', p, true); closeModal('modalPelanggan'); e.target.reset(); loadAllData(); } catch (err) { onErr(err); } }
+      });
+
+      el('tPelanggan').addEventListener('change', () => {
+        const o = el('tPelanggan').selectedOptions[0];
+        basePaketHarga = o ? parseNominalAman(o.dataset.harga) : 0;
+        updateTunggakanFormInfo(); hitungTotalTagihan();
+      });
+      ['tBulanSelect','tTahunSelect','tBulanAkhirSelect','tTahunAkhirSelect','tBiayaLain','tGabungTunggakan'].forEach(id => el(id).addEventListener('change', hitungTotalTagihan));
 
       el('formTagihan').addEventListener('submit', async e => {
         e.preventDefault();
@@ -997,21 +1019,48 @@
         const info = hitungDurasiPeriode(el('tBulanSelect').value, el('tTahunSelect').value, el('tBulanAkhirSelect').value, el('tTahunAkhirSelect').value);
         if (!info.valid) return alert(info.label);
         const payload = { idPelanggan: o.value, nama: o.dataset.nama, bulan: info.mulai, durasiBulan: info.durasi, jatuhTempo: el('tJatuhTempo').value, biayaLain: parseNominalAman(el('tBiayaLain').value), ketBiayaLain: el('tKetBiaya').value, nominal: parseNominalAman(el('tNominal').value), gabungTunggakan: el('tGabungTunggakan').checked, notifyPush: true };
-        if (hasGas()) {
-          google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } }).buatTagihan(payload);
-        } else {
-          try { const res = await apiPost('buat_tagihan', payload, true); alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } } catch (err) { onErr(err); }
-        }
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } }).buatTagihan(payload);
+        else { try { const res = await apiPost('buat_tagihan', payload, true); alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } } catch (err) { onErr(err); } }
       });
+
+      el('formMassal').addEventListener('submit', async e => {
+        e.preventDefault();
+        const info = hitungDurasiPeriode(el('mBulanSelect').value, el('mTahunSelect').value, el('mBulanAkhirSelect').value, el('mTahunAkhirSelect').value);
+        if (!info.valid) return alert(info.label);
+        const payload = { bulan: info.mulai, durasiBulan: info.durasi, jatuhTempo: el('mJatuhTempo').value, biayaLain: parseNominalAman(el('mBiayaLain').value), ketBiayaLain: el('mKetBiaya').value, gabungTunggakan: el('mGabungTunggakan').checked };
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'Selesai'); closeModal('modalMassal'); loadAllData(); }).generateTagihanMassal(payload);
+        else { try { const res = await apiPost('generate_massal', payload, true); alert(res.message || 'Selesai'); closeModal('modalMassal'); loadAllData(); } catch (err) { onErr(err); } }
+      });
+
+      el('formModal').addEventListener('submit', async e => {
+        e.preventDefault();
+        const payload = { bulan: `${el('mdBulanSelect').value} ${el('mdTahunSelect').value}`, kategori: el('mdKategori').value, keterangan: el('mdKet').value, nominal: parseNominalAman(el('mdNominal').value) };
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(() => { closeModal('modalModal'); e.target.reset(); loadAllData(); }).catatModal(payload);
+        else { try { await apiPost('catat_modal', payload, true); closeModal('modalModal'); e.target.reset(); loadAllData(); } catch (err) { onErr(err); } }
+      });
+
+      el('tblModal').addEventListener('click', async e => {
+        const btn = e.target.closest('.btn-del-modal'); if (!btn) return;
+        const idModal = btn.dataset.delModal;
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(loadAllData).hapusModal(idModal);
+        else { try { await apiPost('hapus_modal', { idModal }, true); loadAllData(); } catch (err) { onErr(err); } }
+      });
+
+      el('btnRefreshBayar').addEventListener('click', loadAllData);
+      el('btnPerbaikiPeriode').addEventListener('click', async () => {
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'Selesai'); loadAllData(); }).perbaikiPeriodeLama();
+        else { try { const res = await apiPost('perbaiki_periode', {}, true); alert(res.message || 'Selesai'); loadAllData(); } catch (err) { onErr(err); } }
+      });
+
+      el('bDaftarTagihan').addEventListener('change', syncNominalDariChecklistBayar);
+      el('bNominalBayar').addEventListener('input', updateBayarPreview);
+      el('btnBayarPenuh').addEventListener('click', () => { el('bNominalBayar').value = el('bSisaAsli').value; updateBayarPreview(); });
 
       el('formBayar').addEventListener('submit', async e => {
         e.preventDefault();
         const payload = { idTagihan: el('bIdTagihan').value, idPelanggan: el('bIdPlg').value, nama: el('bNama').value, bulan: el('bBulan').value, nominal: parseNominalAman(el('bNominalBayar').value), metode: el('bMetode').value, notifyPush: true };
-        if (hasGas()) {
-          google.script.run.withFailureHandler(onErr).withSuccessHandler(() => { closeModal('modalBayar'); loadAllData(); }).catatPembayaran(payload);
-        } else {
-          try { await apiPost('catat_pembayaran', payload, true); closeModal('modalBayar'); loadAllData(); } catch (err) { onErr(err); }
-        }
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(() => { closeModal('modalBayar'); loadAllData(); }).catatPembayaran(payload);
+        else { try { await apiPost('catat_pembayaran', payload, true); closeModal('modalBayar'); loadAllData(); } catch (err) { onErr(err); } }
       });
 
       el('tblTagihan').addEventListener('click', e => {
@@ -1028,6 +1077,38 @@
       el('tblPembayaran').addEventListener('click', e => {
         const b = e.target.closest('.btn-struk-bayar');
         if (b) tampilStrukBayar(dataPembayaran[Number(b.dataset.strukBayIdx)]);
+      });
+
+      el('btnTambahBank').addEventListener('click', () => { const cur = collectBanksFromUI(); cur.push({ namaBank: '', noRekening: '', atasNama: '' }); renderBankInputs(cur); });
+      el('listBankInputs').addEventListener('click', e => { const btn = e.target.closest('.btn-del-bank'); if (btn) { btn.closest('.bank-row').remove(); } });
+      el('fileLogo').addEventListener('change', e => fileToDataUrl(e.target.files[0], 650000, url => { logoDraft = url; hapusLogoFlag = false; el('previewLogo').src = url; el('previewLogo').classList.remove('hidden'); }));
+      el('btnHapusLogo').addEventListener('click', () => { logoDraft = ''; hapusLogoFlag = true; el('fileLogo').value = ''; el('previewLogo').classList.add('hidden'); });
+      el('fileBg').addEventListener('change', e => fileToDataUrl(e.target.files[0], 850000, url => { bgDraft = url; hapusBgFlag = false; el('previewBg').src = url; el('previewBg').classList.remove('hidden'); applyTemaVisual(el('cfgWarnaTema').value, bgDraft); }));
+      el('btnHapusBg').addEventListener('click', () => { bgDraft = ''; hapusBgFlag = true; el('fileBg').value = ''; el('previewBg').classList.add('hidden'); applyTemaVisual(el('cfgWarnaTema').value, ''); });
+      document.querySelectorAll('.preset-color').forEach(btn => btn.addEventListener('click', () => { el('cfgWarnaTema').value = btn.dataset.color; applyTemaVisual(btn.dataset.color, bgDraft || billingCfg.bgDataUrl); }));
+      el('cfgWarnaTema').addEventListener('input', () => applyTemaVisual(el('cfgWarnaTema').value, bgDraft || billingCfg.bgDataUrl));
+
+      el('formPengaturan').addEventListener('submit', async e => {
+        e.preventDefault();
+        const cfg = {
+          namaBilling: el('cfgNamaBilling').value.trim(), tagline: el('cfgTagline').value.trim(),
+          logoDataUrl: hapusLogoFlag ? '' : (logoDraft || billingCfg.logoDataUrl || ''),
+          bgDataUrl: hapusBgFlag ? '' : (bgDraft || billingCfg.bgDataUrl || ''),
+          warnaTema: el('cfgWarnaTema').value || '#4f46e5', banks: collectBanksFromUI(),
+          qrisUrl: el('cfgQrisUrl').value.trim(), waAdmin: normalizeWaNumber(el('cfgWaAdmin').value),
+          emailAdmin: el('cfgEmailAdmin').value.trim(), waApiUrl: el('cfgWaApiUrl').value.trim(),
+          waApiToken: el('cfgWaApiToken').value.trim(), tgBotToken: el('cfgTgBotToken').value.trim(),
+          tgChatId: el('cfgTgChatId').value.trim()
+        };
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { billingCfg = res; applyConfigToUI(); alert('Pengaturan tersimpan.'); }).saveBillingConfig(cfg);
+        else { try { const res = await apiPost('save_config', { config: cfg }, true); billingCfg = res.config || cfg; applyConfigToUI(); alert('Pengaturan tersimpan.'); } catch (err) { onErr(err); } }
+      });
+
+      el('formGantiPin').addEventListener('submit', async e => {
+        e.preventDefault();
+        const pinLama = el('pinLama').value, pinBaru = el('pinBaru').value;
+        if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'PIN diperbarui.'); e.target.reset(); }).gantiAdminPin(pinLama, pinBaru);
+        else { try { const res = await apiPost('ganti_pin', { pinLama, pinBaru }, true); alert(res.message || 'PIN diperbarui.'); e.target.reset(); } catch (err) { onErr(err); } }
       });
 
       el('btnDownloadJPG').addEventListener('click', () => html2canvas(el('areaStruk'), { scale: 2, backgroundColor: '#ffffff', useCORS: true }).then(c => { const a = document.createElement('a'); a.download = currentStruk.namaFile; a.href = c.toDataURL('image/jpeg', 0.95); a.click(); }));
