@@ -7,7 +7,6 @@
   <link rel="manifest" href="/billing/manifest.json">
   <meta name="theme-color" content="#0f172a">
 
-  <!-- OneSignal Web Push SDK v16 -->
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
@@ -29,9 +28,13 @@
     .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     input { flex: 1; min-width: 180px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; }
     button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
     button.secondary { background: #334155; }
+    .status-grid { display: grid; gap: 6px; margin-bottom: 12px; font-size: 12px; }
+    .status-item { padding: 8px 10px; border-radius: 8px; background: #0f172a; border: 1px solid #334155; color: #cbd5e1; }
+    .status-item[data-level="error"] { border-color: #ef4444; color: #fca5a5; }
+    .status-item[data-level="ok"] { border-color: #22c55e; color: #86efac; }
     pre { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 12px; overflow: auto; max-height: 300px; }
-    .status { font-size: 12px; color: #94a3b8; margin-bottom: 10px; }
   </style>
 </head>
 <body>
@@ -39,7 +42,10 @@
     <h1>KYARRO Billing</h1>
     <p>Portal tagihan &amp; notifikasi push OneSignal.</p>
 
-    <div id="status" class="status">Status: Siap</div>
+    <div class="status-grid">
+      <div id="status-billing" class="status-item" data-level="info">Tagihan: Siap</div>
+      <div id="status-push" class="status-item" data-level="info">Push: Siap</div>
+    </div>
 
     <div class="row">
       <button id="btn-notify" type="button">Aktifkan Notifikasi</button>
@@ -57,14 +63,57 @@
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxRbQH_EBYRa8rYJKaQD_0tdM7mK9U405VBStoqlMRSDzRQIax3GpxdFHE4hbFlNSIn/exec";
 
-    const statusEl = document.getElementById("status");
-    const outputEl = document.getElementById("output");
+    const state = {
+      loadingBilling: false,
+      loadingPush: false,
+      lastBillingPayload: null,
+      lastPushPayload: null
+    };
 
-    function setStatus(msg) {
-      statusEl.textContent = "Status: " + msg;
+    const statusBillingEl = document.getElementById("status-billing");
+    const statusPushEl = document.getElementById("status-push");
+    const outputEl = document.getElementById("output");
+    const btnNotify = document.getElementById("btn-notify");
+    const btnLoad = document.getElementById("btn-load");
+    const btnLink = document.getElementById("btn-link");
+
+    function setStatus(el, prefix, msg, level = "info") {
+      el.textContent = `${prefix}: ${msg}`;
+      el.dataset.level = level;
     }
 
-    // Registrasi Service Worker PWA (terpisah dari OneSignalSDKWorker.js)
+    function renderOutput(mode) {
+      if (mode === "billing" && state.lastBillingPayload !== null) {
+        outputEl.textContent = JSON.stringify(state.lastBillingPayload, null, 2);
+      } else if (mode === "push" && state.lastPushPayload !== null) {
+        outputEl.textContent = JSON.stringify(state.lastPushPayload, null, 2);
+      }
+    }
+
+    async function fetchAppsScript(url, options = {}) {
+      let res;
+      try {
+        res = await fetch(url, options);
+      } catch (networkErr) {
+        throw new Error(
+          `Network/CORS gagal ke Apps Script (${networkErr?.message || "Failed to fetch"}). Periksa deployment Web App (Anyone), adblocker, atau cache SW.`
+        );
+      }
+
+      const rawText = await res.text();
+      let parsed = rawText;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // Biarkan string jika bukan JSON
+      }
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: ${typeof parsed === "string" ? parsed.slice(0, 200) : JSON.stringify(parsed)}`);
+      }
+      return parsed;
+    }
+
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("/billing/sw.js", { scope: "/billing/" })
@@ -72,66 +121,110 @@
       });
     }
 
-    // Minta izin notifikasi push
-    document.getElementById("btn-notify").addEventListener("click", () => {
-      window.OneSignalDeferred = window.OneSignalDeferred || [];
-      OneSignalDeferred.push(async function (OneSignal) {
-        await OneSignal.Slidedown.promptPush();
-        setStatus("Permintaan izin notifikasi dibuka.");
-      });
-    });
-
-    // Ambil data dari Google Apps Script (doGet)
-    document.getElementById("btn-load").addEventListener("click", async () => {
-      setStatus("Memuat data tagihan...");
+    btnNotify.addEventListener("click", async () => {
+      btnNotify.disabled = true;
+      setStatus(statusPushEl, "Push", "Membuka prompt izin notifikasi...", "info");
       try {
-        const res = await fetch(`${APPS_SCRIPT_URL}?action=list`);
-        const text = await res.text();
-        try {
-          outputEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
-        } catch {
-          outputEl.textContent = text;
-        }
-        setStatus("Data berhasil dimuat.");
+        await new Promise((resolve, reject) => {
+          window.OneSignalDeferred = window.OneSignalDeferred || [];
+          OneSignalDeferred.push(async (OneSignal) => {
+            try {
+              await OneSignal.Slidedown.promptPush();
+              resolve();
+            } catch (e) {
+              reject(e);
+            }
+          });
+        });
+        setStatus(statusPushEl, "Push", "Permintaan izin notifikasi dibuka.", "ok");
       } catch (err) {
-        outputEl.textContent = String(err);
-        setStatus("Gagal memuat data.");
+        setStatus(statusPushEl, "Push", `Gagal membuka prompt: ${err?.message || err}`, "error");
+      } finally {
+        btnNotify.disabled = false;
       }
     });
 
-    // Hubungkan ID pelanggan ke OneSignal lalu kirim ke Google Apps Script (doPost)
-    document.getElementById("btn-link").addEventListener("click", async () => {
+    btnLoad.addEventListener("click", async () => {
+      if (state.loadingBilling) return;
+      state.loadingBilling = true;
+      btnLoad.disabled = true;
+      setStatus(statusBillingEl, "Tagihan", "Memuat data...", "info");
+
+      try {
+        const customerId = document.getElementById("customer-id").value.trim();
+        const query = customerId
+          ? `action=list&customerId=${encodeURIComponent(customerId)}`
+          : "action=list";
+
+        const data = await fetchAppsScript(`${APPS_SCRIPT_URL}?${query}`);
+        state.lastBillingPayload = data;
+        renderOutput("billing");
+        setStatus(statusBillingEl, "Tagihan", "Data berhasil dimuat.", "ok");
+      } catch (err) {
+        const msg = err?.message || String(err);
+        state.lastBillingPayload = { error: msg, source: "doGet" };
+        renderOutput("billing");
+        setStatus(statusBillingEl, "Tagihan", `Gagal memuat — ${msg}`, "error");
+      } finally {
+        state.loadingBilling = false;
+        btnLoad.disabled = false;
+      }
+    });
+
+    btnLink.addEventListener("click", async () => {
+      if (state.loadingPush) return;
       const customerId = document.getElementById("customer-id").value.trim();
       if (!customerId) {
-        setStatus("Isi ID / Kode Pelanggan terlebih dahulu.");
+        setStatus(statusPushEl, "Push", "Isi ID / Kode Pelanggan terlebih dahulu.", "error");
         return;
       }
 
-      setStatus("Menghubungkan subscription...");
-      window.OneSignalDeferred = window.OneSignalDeferred || [];
-      OneSignalDeferred.push(async function (OneSignal) {
-        try {
-          await OneSignal.login(customerId);
-          const subscriptionId = OneSignal.User.PushSubscription.id || "";
+      state.loadingPush = true;
+      btnLink.disabled = true;
+      setStatus(statusPushEl, "Push", "Menghubungkan subscription OneSignal...", "info");
 
-          const res = await fetch(APPS_SCRIPT_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({
-              action: "save_subscription",
-              customerId,
-              subscriptionId
-            })
+      try {
+        const subscriptionId = await new Promise((resolve, reject) => {
+          window.OneSignalDeferred = window.OneSignalDeferred || [];
+          OneSignalDeferred.push(async (OneSignal) => {
+            try {
+              await OneSignal.login(customerId);
+              resolve(OneSignal.User?.PushSubscription?.id || "");
+            } catch (e) {
+              reject(e);
+            }
           });
+        });
 
-          const text = await res.text();
-          outputEl.textContent = text;
-          setStatus("Subscription tersimpan ke Apps Script.");
-        } catch (err) {
-          outputEl.textContent = String(err);
-          setStatus("Gagal menyimpan subscription.");
-        }
-      });
+        const data = await fetchAppsScript(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "save_subscription",
+            customerId,
+            subscriptionId
+          })
+        });
+
+        state.lastPushPayload = data;
+        renderOutput("push");
+        setStatus(
+          statusPushEl,
+          "Push",
+          subscriptionId
+            ? `Tersimpan (sub: ${subscriptionId.slice(0, 8)}...).`
+            : "Tersimpan, tetapi PushSubscription ID masih kosong (cek izin notif).",
+          subscriptionId ? "ok" : "info"
+        );
+      } catch (err) {
+        const msg = err?.message || String(err);
+        state.lastPushPayload = { error: msg, source: "doPost" };
+        renderOutput("push");
+        setStatus(statusPushEl, "Push", `Gagal menyimpan — ${msg}`, "error");
+      } finally {
+        state.loadingPush = false;
+        btnLink.disabled = false;
+      }
     });
   </script>
 </body>
