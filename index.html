@@ -207,7 +207,7 @@
 
       <section id="view-struk" data-view-panel hidden>
         <h2>Struk &amp; Status Bayar</h2>
-        <p style="margin:0;color:var(--muted);">Isi ID pelanggan lalu klik <strong>Muat Tagihan</strong> untuk melihat detail respons.</p>
+        <div id="receipt-box" style="color:var(--muted);">Isi ID pelanggan lalu klik <strong>Muat Tagihan</strong> untuk melihat detail struk.</div>
       </section>
 
       <section id="view-admin" data-view-panel hidden>
@@ -220,20 +220,27 @@
         <div id="status-admin" class="status-item" data-level="info">Admin: Belum login</div>
 
         <div class="admin-box" data-admin-only hidden>
-          <h2>Kelola Tagihan &amp; Push</h2>
+          <h2>Buat Tagihan &amp; Terbitkan Struk</h2>
+          <div class="row">
+            <input id="admin-periode" type="text" placeholder="Periode (mis. Januari 2027)">
+            <input id="admin-nominal" type="number" placeholder="Nominal (mis. 150000)">
+            <button id="btn-admin-create-bill" type="button">Buat Tagihan + Push</button>
+          </div>
+
           <div class="row">
             <select id="admin-payment-status">
               <option value="LUNAS">LUNAS</option>
-              <option value="MENUNGGAK">MENUNGGAK</option>
               <option value="SEBAGIAN">SEBAGIAN</option>
+              <option value="MENUNGGAK">MENUNGGAK</option>
             </select>
-            <input id="admin-payment-periode" type="text" placeholder="Periode (mis. Desember 2026)">
-            <button id="btn-admin-update-payment" type="button">Update Bayar</button>
+            <input id="admin-receipt-no" type="text" placeholder="No. Struk (opsional)">
+            <button id="btn-admin-update-payment" type="button">Terbit Struk + Push</button>
           </div>
+
           <div class="row">
             <input id="admin-push-title" type="text" placeholder="Judul Push" value="Tagihan KYARRO">
-            <input id="admin-push-message" type="text" placeholder="Isi pesan tagihan / jatuh tempo">
-            <button id="btn-admin-send-push" type="button">Kirim Push</button>
+            <input id="admin-push-message" type="text" placeholder="Pesan manual ke pelanggan">
+            <button id="btn-admin-send-push" class="secondary" type="button">Kirim Push</button>
           </div>
         </div>
       </section>
@@ -281,6 +288,7 @@
     const statusAdminEl = document.getElementById("status-admin");
     const sessionBadgeEl = document.getElementById("session-badge");
     const billingTbodyEl = document.getElementById("billing-tbody");
+    const receiptBoxEl = document.getElementById("receipt-box");
     const outputEl = document.getElementById("output");
     const customerInput = document.getElementById("customer-id");
     const adminPinEl = document.getElementById("admin-pin");
@@ -290,8 +298,17 @@
     const btnLink = document.getElementById("btn-link");
     const btnAdminLogin = document.getElementById("btn-admin-login");
     const btnAdminLogout = document.getElementById("btn-admin-logout");
+    const btnAdminCreateBill = document.getElementById("btn-admin-create-bill");
     const btnAdminUpdatePayment = document.getElementById("btn-admin-update-payment");
     const btnAdminSendPush = document.getElementById("btn-admin-send-push");
+
+    function escapeHtml(v) {
+      return String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
     function setStatus(el, prefix, msg, level = "info") {
       if (!el) return;
@@ -322,14 +339,16 @@
           <td>${escapeHtml(r.status || "-")}</td>
         </tr>
       `).join("");
-    }
 
-    function escapeHtml(v) {
-      return String(v ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+      if (receiptBoxEl) {
+        const first = rows[0];
+        receiptBoxEl.innerHTML = `
+          <strong>ID:</strong> ${escapeHtml(first.customerId || first.id || "-")}<br>
+          <strong>Periode:</strong> ${escapeHtml(first.periode || first.period || "-")}<br>
+          <strong>Status:</strong> ${escapeHtml(first.status || "-")}<br>
+          <strong>No. Struk:</strong> ${escapeHtml(first.receiptNo || first.noStruk || "-")}
+        `;
+      }
     }
 
     function renderOutput(mode) {
@@ -403,12 +422,7 @@
     }
 
     async function fetchAppsScript(url, options = {}) {
-      let res;
-      try {
-        res = await fetch(url, options);
-      } catch (networkErr) {
-        throw new Error(`Koneksi gagal ke Apps Script (${networkErr?.message || "Failed to fetch"}).`);
-      }
+      const res = await fetch(url, options);
       const rawText = await res.text();
       let parsed = rawText;
       try { parsed = JSON.parse(rawText); } catch {}
@@ -491,7 +505,9 @@
     window.addEventListener("DOMContentLoaded", async () => {
       applyShortcutView();
       syncAdminUi();
-      const savedId = localStorage.getItem(STORAGE_CUSTOMER_KEY);
+      const params = new URLSearchParams(window.location.search);
+      const queryCustomer = (params.get("customerId") || "").trim();
+      const savedId = queryCustomer || localStorage.getItem(STORAGE_CUSTOMER_KEY) || "";
       if (savedId && !customerInput.value) customerInput.value = savedId;
       await syncPushStatus();
       try {
@@ -546,17 +562,38 @@
       }
     });
 
+    btnAdminCreateBill?.addEventListener("click", async () => {
+      const customerId = customerInput.value.trim();
+      const periode = document.getElementById("admin-periode")?.value.trim() || "";
+      const nominal = Number(document.getElementById("admin-nominal")?.value || 0);
+      if (!customerId || !periode) return setStatus(statusBillingEl, "Tagihan", "Isi ID pelanggan & periode.", "error");
+      btnAdminCreateBill.disabled = true;
+      setStatus(statusBillingEl, "Tagihan", "Membuat tagihan & mengirim push...", "info");
+      try {
+        const data = await callAdminAction("buat_tagihan", { customerId, periode, nominal, notifyPush: true });
+        state.lastBillingPayload = data;
+        renderOutput("billing");
+        setStatus(statusBillingEl, "Tagihan", `Tagihan ${periode} dibuat & push dipicu.`, "ok");
+      } catch (err) {
+        setStatus(statusBillingEl, "Tagihan", `Gagal — ${err?.message || err}`, "error");
+      } finally {
+        btnAdminCreateBill.disabled = false;
+      }
+    });
+
     btnAdminUpdatePayment?.addEventListener("click", async () => {
       const customerId = customerInput.value.trim();
       const status = document.getElementById("admin-payment-status")?.value || "LUNAS";
-      const periode = document.getElementById("admin-payment-periode")?.value.trim() || "";
+      const periode = document.getElementById("admin-periode")?.value.trim() || "";
+      const receiptNo = document.getElementById("admin-receipt-no")?.value.trim() || "";
+      if (!customerId) return setStatus(statusBillingEl, "Tagihan", "Isi ID pelanggan dahulu.", "error");
       btnAdminUpdatePayment.disabled = true;
-      setStatus(statusBillingEl, "Tagihan", "Mengupdate status...", "info");
+      setStatus(statusBillingEl, "Tagihan", "Menerbitkan struk & mengirim push...", "info");
       try {
-        const data = await callAdminAction("admin_update_payment", { customerId, status, periode });
+        const data = await callAdminAction("admin_update_payment", { customerId, status, periode, receiptNo, notifyPush: true });
         state.lastBillingPayload = data;
         renderOutput("billing");
-        setStatus(statusBillingEl, "Tagihan", `${customerId} -> ${data.status || status}`, "ok");
+        setStatus(statusBillingEl, "Tagihan", `Struk terbit (${status}) & push dipicu.`, "ok");
       } catch (err) {
         setStatus(statusBillingEl, "Tagihan", `Gagal — ${err?.message || err}`, "error");
       } finally {
@@ -568,6 +605,7 @@
       const customerId = customerInput.value.trim();
       const title = document.getElementById("admin-push-title")?.value.trim() || "Tagihan KYARRO";
       const message = document.getElementById("admin-push-message")?.value.trim() || "";
+      if (!customerId || !message) return setStatus(statusPushEl, "Push", "Isi ID pelanggan & pesan.", "error");
       btnAdminSendPush.disabled = true;
       setStatus(statusPushEl, "Push", "Mengirim notifikasi...", "info");
       try {
