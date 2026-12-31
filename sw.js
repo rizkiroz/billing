@@ -1,4 +1,4 @@
-const CACHE_NAME = "kyarro-billing-v2";
+const CACHE_NAME = "kyarro-billing-v3";
 const ASSETS = [
   "/billing/",
   "/billing/index.html",
@@ -6,6 +6,8 @@ const ASSETS = [
   "/billing/icon-192.png",
   "/billing/icon-512.png"
 ];
+
+const ONESIGNAL_SCOPE_PREFIX = "/billing/push/onesignal/";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -28,11 +30,19 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Hanya tangani GET sesama origin di dalam scope /billing/
+  // Lewati request non-GET, lintas origin, worker/scope OneSignal, dan API OneSignal
+  const isOneSignalPath =
+    url.pathname.includes("OneSignalSDK") ||
+    url.pathname.startsWith(ONESIGNAL_SCOPE_PREFIX);
+  const isOneSignalHost =
+    url.hostname.endsWith("onesignal.com") ||
+    url.hostname.endsWith("onesignalapi.com");
+
   if (
     event.request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    url.pathname.includes("OneSignalSDK")
+    isOneSignalPath ||
+    isOneSignalHost
   ) {
     return;
   }
