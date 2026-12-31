@@ -27,12 +27,13 @@
     body { margin: 0; background: #0f172a; color: #f8fafc; padding: 20px; }
     .card { max-width: 560px; margin: 0 auto; background: #1e293b; border-radius: 14px; padding: 20px; }
     h1 { margin: 0 0 6px; font-size: 20px; }
+    h2 { margin: 0 0 8px; font-size: 16px; }
     p { margin: 0 0 16px; color: #cbd5e1; font-size: 14px; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tab-btn { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #cbd5e1; font-size: 13px; cursor: pointer; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+    .tab-btn { flex: 1; min-width: 96px; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #cbd5e1; font-size: 13px; cursor: pointer; }
     .tab-btn[aria-selected="true"] { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    input { flex: 1; min-width: 180px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; }
+    input, select { flex: 1; min-width: 160px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; }
     button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     button.secondary { background: #334155; }
@@ -41,28 +42,61 @@
     .status-item[data-level="error"] { border-color: #ef4444; color: #fca5a5; }
     .status-item[data-level="ok"] { border-color: #22c55e; color: #86efac; }
     section[data-view-panel] { margin-bottom: 12px; padding: 12px; border-radius: 10px; background: #0f172a; border: 1px solid #334155; font-size: 13px; }
+    .admin-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid #334155; }
     pre { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 12px; overflow: auto; max-height: 300px; }
   </style>
 </head>
 <body>
   <main class="card">
     <h1>KYARRO Billing</h1>
-    <p>Portal tagihan &amp; notifikasi push OneSignal.</p>
+    <p>Portal tagihan, notifikasi push OneSignal, &amp; panel admin.</p>
 
     <div class="tabs" role="tablist">
       <button class="tab-btn" type="button" data-view-tab="home" aria-selected="true">Beranda</button>
       <button class="tab-btn" type="button" data-view-tab="tagihan" aria-selected="false">Rekap Tagihan</button>
       <button class="tab-btn" type="button" data-view-tab="struk" aria-selected="false">Struk &amp; Bayar</button>
+      <button class="tab-btn" type="button" data-view-tab="admin" aria-selected="false">Admin</button>
     </div>
 
     <section id="view-home" data-view-panel>
       Ringkasan koneksi billing &amp; status subscription push aktif.
     </section>
+
     <section id="view-tagihan" data-view-panel hidden>
       Mode <strong>Rekap Tagihan</strong> aktif. Klik <em>Muat Tagihan</em> untuk melihat daftar tagihan.
     </section>
+
     <section id="view-struk" data-view-panel hidden>
       Mode <strong>Struk &amp; Bayar</strong> aktif. Gunakan ID pelanggan untuk cek status bayar &amp; struk.
+    </section>
+
+    <section id="view-admin" data-view-panel hidden>
+      <h2>Login Admin</h2>
+      <div class="row">
+        <input id="admin-pin" type="password" placeholder="Masukkan PIN Admin" autocomplete="current-password">
+        <button id="btn-admin-login" type="button">Masuk</button>
+        <button id="btn-admin-logout" class="secondary" type="button" disabled>Keluar</button>
+      </div>
+      <div id="status-admin" class="status-item" data-level="info">Admin: Belum login</div>
+
+      <div class="admin-box" data-admin-only hidden>
+        <h2>Aksi Admin</h2>
+        <div class="row">
+          <select id="admin-payment-status">
+            <option value="LUNAS">LUNAS</option>
+            <option value="MENUNGGAK">MENUNGGAK</option>
+            <option value="SEBAGIAN">SEBAGIAN</option>
+          </select>
+          <input id="admin-payment-periode" type="text" placeholder="Periode opsional (mis. Desember 2026)">
+          <button id="btn-admin-update-payment" type="button">Update Bayar</button>
+        </div>
+
+        <div class="row">
+          <input id="admin-push-title" type="text" placeholder="Judul Push" value="Tagihan KYARRO">
+          <input id="admin-push-message" type="text" placeholder="Isi pesan tagihan / jatuh tempo">
+          <button id="btn-admin-send-push" type="button">Kirim Push</button>
+        </div>
+      </div>
     </section>
 
     <div class="status-grid">
@@ -86,6 +120,14 @@
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxRbQH_EBYRa8rYJKaQD_0tdM7mK9U405VBStoqlMRSDzRQIax3GpxdFHE4hbFlNSIn/exec";
     const STORAGE_CUSTOMER_KEY = "kyarro_customer_id";
+    const ADMIN_TOKEN_KEY = "kyarro_admin_token";
+    const ADMIN_EXP_KEY = "kyarro_admin_exp";
+
+    const ALLOWED_VIEWS = {
+      tagihan: "view-tagihan",
+      struk: "view-struk",
+      admin: "view-admin"
+    };
 
     const state = {
       loadingBilling: false,
@@ -96,13 +138,21 @@
 
     const statusBillingEl = document.getElementById("status-billing");
     const statusPushEl = document.getElementById("status-push");
+    const statusAdminEl = document.getElementById("status-admin");
     const outputEl = document.getElementById("output");
     const customerInput = document.getElementById("customer-id");
+    const adminPinEl = document.getElementById("admin-pin");
+
     const btnNotify = document.getElementById("btn-notify");
     const btnLoad = document.getElementById("btn-load");
     const btnLink = document.getElementById("btn-link");
+    const btnAdminLogin = document.getElementById("btn-admin-login");
+    const btnAdminLogout = document.getElementById("btn-admin-logout");
+    const btnAdminUpdatePayment = document.getElementById("btn-admin-update-payment");
+    const btnAdminSendPush = document.getElementById("btn-admin-send-push");
 
     function setStatus(el, prefix, msg, level = "info") {
+      if (!el) return;
       el.textContent = `${prefix}: ${msg}`;
       el.dataset.level = level;
     }
@@ -115,17 +165,14 @@
       }
     }
 
-    // Sinkronisasi ?view=tagihan dan ?view=struk dari manifest shortcuts
-    const ALLOWED_VIEWS = { tagihan: "view-tagihan", struk: "view-struk" };
-    function applyShortcutView() {
+    function applyShortcutView(forceView = "") {
       const params = new URLSearchParams(window.location.search);
-      const requested = (params.get("view") || "").toLowerCase();
+      const requested = (forceView || params.get("view") || "").toLowerCase();
       const activeKey = ALLOWED_VIEWS[requested] ? requested : "home";
       const targetId = ALLOWED_VIEWS[requested] || "view-home";
 
       document.querySelectorAll("[data-view-panel]").forEach((panel) => {
-        const isActive = panel.id === targetId;
-        panel.hidden = !isActive;
+        panel.hidden = panel.id !== targetId;
       });
       document.querySelectorAll("[data-view-tab]").forEach((tab) => {
         tab.setAttribute("aria-selected", String(tab.dataset.viewTab === activeKey));
@@ -139,9 +186,45 @@
         if (key === "home") url.searchParams.delete("view");
         else url.searchParams.set("view", key);
         history.replaceState({}, "", url);
-        applyShortcutView();
+        applyShortcutView(key);
       });
     });
+
+    function getAdminToken() {
+      const exp = Number(sessionStorage.getItem(ADMIN_EXP_KEY) || 0);
+      if (exp && Date.now() > exp) {
+        sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        sessionStorage.removeItem(ADMIN_EXP_KEY);
+        return "";
+      }
+      return sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+    }
+
+    function syncAdminUi() {
+      const isLoggedIn = Boolean(getAdminToken());
+      document.querySelectorAll("[data-admin-only]").forEach((el) => {
+        el.hidden = !isLoggedIn;
+      });
+      if (btnAdminLogout) btnAdminLogout.disabled = !isLoggedIn;
+      setStatus(
+        statusAdminEl,
+        "Admin",
+        isLoggedIn ? "Sesi aktif (token tersimpan)." : "Belum login",
+        isLoggedIn ? "ok" : "info"
+      );
+    }
+
+    function clearAdminSession(reason = "Sesi admin berakhir. Silakan login ulang.") {
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+      sessionStorage.removeItem(ADMIN_EXP_KEY);
+      syncAdminUi();
+      setStatus(statusAdminEl, "Admin", reason, "error");
+
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "admin");
+      history.replaceState({}, "", url);
+      applyShortcutView("admin");
+    }
 
     async function fetchAppsScript(url, options = {}) {
       let res;
@@ -165,6 +248,68 @@
         throw new Error(`HTTP ${res.status}: ${typeof parsed === "string" ? parsed.slice(0, 200) : JSON.stringify(parsed)}`);
       }
       return parsed;
+    }
+
+    async function callAdminAction(action, payload = {}) {
+      const token = getAdminToken();
+      if (!token) {
+        clearAdminSession("Belum login admin.");
+        throw new Error("Token admin tidak ditemukan. Silakan login admin dulu.");
+      }
+
+      const res = await fetchAppsScript(APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action, token, ...payload })
+      });
+
+      if (res && res.ok === false && res.error === "UNAUTHORIZED") {
+        clearAdminSession(res.message || "Token tidak valid atau kedaluwarsa.");
+        throw new Error(res.message || "UNAUTHORIZED");
+      }
+      if (res && res.ok === false) {
+        throw new Error(res.message || `Aksi ${action} gagal.`);
+      }
+      return res;
+    }
+
+    async function adminUpdatePayment(customerId, status, periode = "") {
+      const cleanId = String(customerId || "").trim();
+      const cleanStatus = String(status || "").trim().toUpperCase();
+      if (!cleanId || !cleanStatus) {
+        throw new Error("ID pelanggan dan status wajib diisi.");
+      }
+
+      const data = await callAdminAction("admin_update_payment", {
+        customerId: cleanId,
+        status: cleanStatus,
+        periode: String(periode || "").trim()
+      });
+
+      state.lastBillingPayload = data;
+      renderOutput("billing");
+      setStatus(statusBillingEl, "Tagihan", `${cleanId} -> ${data.status || cleanStatus}`, "ok");
+      return data;
+    }
+
+    async function adminSendPush(customerId, title, message) {
+      const cleanId = String(customerId || "").trim();
+      const cleanTitle = String(title || "Tagihan KYARRO").trim();
+      const cleanMessage = String(message || "").trim();
+      if (!cleanId || !cleanMessage) {
+        throw new Error("ID pelanggan dan pesan notifikasi wajib diisi.");
+      }
+
+      const data = await callAdminAction("admin_send_push", {
+        customerId: cleanId,
+        title: cleanTitle,
+        message: cleanMessage
+      });
+
+      state.lastPushPayload = data;
+      renderOutput("push");
+      setStatus(statusPushEl, "Push", `Terkirim ke ${cleanId}`, "ok");
+      return data;
     }
 
     async function syncPushStatus() {
@@ -223,6 +368,8 @@
 
     window.addEventListener("DOMContentLoaded", async () => {
       applyShortcutView();
+      syncAdminUi();
+
       const savedId = localStorage.getItem(STORAGE_CUSTOMER_KEY);
       if (savedId && !customerInput.value) {
         customerInput.value = savedId;
@@ -250,6 +397,82 @@
         }
       } catch (err) {
         console.warn("OneSignal listener error:", err);
+      }
+    });
+
+    btnAdminLogin?.addEventListener("click", async () => {
+      const pin = (adminPinEl?.value || "").trim();
+      if (!pin) {
+        setStatus(statusAdminEl, "Admin", "PIN tidak boleh kosong.", "error");
+        return;
+      }
+
+      btnAdminLogin.disabled = true;
+      setStatus(statusAdminEl, "Admin", "Memverifikasi PIN...", "info");
+      try {
+        const res = await fetchAppsScript(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "admin_login", pin })
+        });
+        if (!res?.ok || !res?.token) {
+          throw new Error(res?.message || "PIN admin salah.");
+        }
+        sessionStorage.setItem(ADMIN_TOKEN_KEY, res.token);
+        if (res.expiresAt) sessionStorage.setItem(ADMIN_EXP_KEY, String(res.expiresAt));
+        if (adminPinEl) adminPinEl.value = "";
+        syncAdminUi();
+      } catch (err) {
+        setStatus(statusAdminEl, "Admin", `Gagal login — ${err?.message || err}`, "error");
+      } finally {
+        btnAdminLogin.disabled = false;
+      }
+    });
+
+    btnAdminLogout?.addEventListener("click", async () => {
+      const token = getAdminToken();
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+      sessionStorage.removeItem(ADMIN_EXP_KEY);
+      syncAdminUi();
+
+      if (token) {
+        try {
+          await fetchAppsScript(APPS_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: "admin_logout", token })
+          });
+        } catch (_) {}
+      }
+    });
+
+    btnAdminUpdatePayment?.addEventListener("click", async () => {
+      const customerId = customerInput.value.trim();
+      const status = document.getElementById("admin-payment-status")?.value || "LUNAS";
+      const periode = document.getElementById("admin-payment-periode")?.value.trim() || "";
+      btnAdminUpdatePayment.disabled = true;
+      setStatus(statusBillingEl, "Tagihan", "Mengupdate status...", "info");
+      try {
+        await adminUpdatePayment(customerId, status, periode);
+      } catch (err) {
+        setStatus(statusBillingEl, "Tagihan", `Gagal — ${err?.message || err}`, "error");
+      } finally {
+        btnAdminUpdatePayment.disabled = false;
+      }
+    });
+
+    btnAdminSendPush?.addEventListener("click", async () => {
+      const customerId = customerInput.value.trim();
+      const title = document.getElementById("admin-push-title")?.value.trim() || "Tagihan KYARRO";
+      const message = document.getElementById("admin-push-message")?.value.trim() || "";
+      btnAdminSendPush.disabled = true;
+      setStatus(statusPushEl, "Push", "Mengirim notifikasi...", "info");
+      try {
+        await adminSendPush(customerId, title, message);
+      } catch (err) {
+        setStatus(statusPushEl, "Push", `Gagal — ${err?.message || err}`, "error");
+      } finally {
+        btnAdminSendPush.disabled = false;
       }
     });
 
