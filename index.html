@@ -7,6 +7,7 @@
   <link rel="manifest" href="/billing/manifest.json">
   <meta name="theme-color" content="#0f172a">
 
+  <!-- OneSignal Web Push SDK v16 -->
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
@@ -18,27 +19,118 @@
       });
     });
   </script>
+
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; padding: 20px; }
+    .card { max-width: 560px; margin: 0 auto; background: #1e293b; border-radius: 14px; padding: 20px; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0 0 16px; color: #cbd5e1; font-size: 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    input { flex: 1; min-width: 180px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; }
+    button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #334155; }
+    pre { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 12px; overflow: auto; max-height: 300px; }
+    .status { font-size: 12px; color: #94a3b8; margin-bottom: 10px; }
+  </style>
 </head>
 <body>
-  <main id="app">
+  <main class="card">
     <h1>KYARRO Billing</h1>
-    <p>Portal tagihan &amp; notifikasi push aktif.</p>
-    <button id="btn-notify" type="button">Aktifkan Notifikasi</button>
+    <p>Portal tagihan &amp; notifikasi push OneSignal.</p>
+
+    <div id="status" class="status">Status: Siap</div>
+
+    <div class="row">
+      <button id="btn-notify" type="button">Aktifkan Notifikasi</button>
+      <button id="btn-load" class="secondary" type="button">Muat Tagihan</button>
+    </div>
+
+    <div class="row">
+      <input id="customer-id" type="text" placeholder="ID / Kode Pelanggan (mis. KYR-001)">
+      <button id="btn-link" type="button">Hubungkan Push</button>
+    </div>
+
+    <pre id="output">Belum ada data.</pre>
   </main>
 
   <script>
-    // Registrasi SW utama PWA (terpisah dari OneSignalSDKWorker.js)
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxRbQH_EBYRa8rYJKaQD_0tdM7mK9U405VBStoqlMRSDzRQIax3GpxdFHE4hbFlNSIn/exec";
+
+    const statusEl = document.getElementById("status");
+    const outputEl = document.getElementById("output");
+
+    function setStatus(msg) {
+      statusEl.textContent = "Status: " + msg;
+    }
+
+    // Registrasi Service Worker PWA (terpisah dari OneSignalSDKWorker.js)
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/billing/sw.js", { scope: "/billing/" });
+        navigator.serviceWorker.register("/billing/sw.js", { scope: "/billing/" })
+          .catch((err) => console.warn("SW register error:", err));
       });
     }
 
-    // Pemicu prompt izin notifikasi dari tombol
-    document.getElementById("btn-notify")?.addEventListener("click", async () => {
+    // Minta izin notifikasi push
+    document.getElementById("btn-notify").addEventListener("click", () => {
       window.OneSignalDeferred = window.OneSignalDeferred || [];
       OneSignalDeferred.push(async function (OneSignal) {
         await OneSignal.Slidedown.promptPush();
+        setStatus("Permintaan izin notifikasi dibuka.");
+      });
+    });
+
+    // Ambil data dari Google Apps Script (doGet)
+    document.getElementById("btn-load").addEventListener("click", async () => {
+      setStatus("Memuat data tagihan...");
+      try {
+        const res = await fetch(`${APPS_SCRIPT_URL}?action=list`);
+        const text = await res.text();
+        try {
+          outputEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          outputEl.textContent = text;
+        }
+        setStatus("Data berhasil dimuat.");
+      } catch (err) {
+        outputEl.textContent = String(err);
+        setStatus("Gagal memuat data.");
+      }
+    });
+
+    // Hubungkan ID pelanggan ke OneSignal lalu kirim ke Google Apps Script (doPost)
+    document.getElementById("btn-link").addEventListener("click", async () => {
+      const customerId = document.getElementById("customer-id").value.trim();
+      if (!customerId) {
+        setStatus("Isi ID / Kode Pelanggan terlebih dahulu.");
+        return;
+      }
+
+      setStatus("Menghubungkan subscription...");
+      window.OneSignalDeferred = window.OneSignalDeferred || [];
+      OneSignalDeferred.push(async function (OneSignal) {
+        try {
+          await OneSignal.login(customerId);
+          const subscriptionId = OneSignal.User.PushSubscription.id || "";
+
+          const res = await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              action: "save_subscription",
+              customerId,
+              subscriptionId
+            })
+          });
+
+          const text = await res.text();
+          outputEl.textContent = text;
+          setStatus("Subscription tersimpan ke Apps Script.");
+        } catch (err) {
+          outputEl.textContent = String(err);
+          setStatus("Gagal menyimpan subscription.");
+        }
       });
     });
   </script>
