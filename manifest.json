@@ -35,7 +35,7 @@
     },
     {
       "src": "/billing/screenshots/desktop-recap.png",
-      "sizes": "1920x1080",
+      "sizes": "1240x600",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Tampilan rekap billing di layar lebar"
