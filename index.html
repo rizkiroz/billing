@@ -273,7 +273,7 @@
     <div class="bg-slate-900/80 backdrop-blur border border-white/10 text-slate-300 rounded-2xl px-4 py-3.5 text-center text-xs space-y-1">
       <p>&copy; <span id="copyrightYear">2026</span> <strong id="footerCopyrightNama" class="text-white">KYARRO</strong>. Hak cipta dilindungi.</p>
       <p class="text-[11px] text-slate-400">
-        Sistem Billing Internet &bull; <span id="appVersion">v1.0.24-pwa</span> &bull;
+        Sistem Billing Internet &bull; <span id="appVersion">v1.0.25-pwa</span> &bull;
         <a id="linkWaAdmin" href="#" target="_blank" rel="noopener" class="text-cyan-400 hover:underline font-medium pointer-events-none opacity-50">Bantuan Admin WA</a> &bull;
         <a id="linkEmailAdmin" href="#" class="text-cyan-400 hover:underline font-medium pointer-events-none opacity-50">Email Admin</a>
       </p>
@@ -549,7 +549,7 @@
     async function fetchJson(url, options) {
       const res = await fetch(url, options);
       const raw = await res.text();
-      let parsed = raw;
+      let parsed;
       try { parsed = JSON.parse(raw); } catch {
         throw new Error('Respons bukan JSON (cek izin akses Web App Apps Script).');
       }
@@ -566,11 +566,17 @@
       const body = { action, ...payload };
       if (needAuth) {
         const token = getAdminToken();
-        if (!token) { clearAdminToken(); terapkanMode('pelanggan'); throw new Error('UNAUTHORIZED'); }
+        if (!token) {
+          clearAdminToken();
+          terapkanMode('pelanggan');
+          openModal('modalLoginAdmin');
+          throw new Error('Token admin kosong, silakan login ulang.');
+        }
         body.token = token;
       }
       const res = await fetchJson(APPS_SCRIPT_URL, {
         method: 'POST',
+        mode: 'cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(body)
       });
@@ -578,7 +584,7 @@
         clearAdminToken();
         terapkanMode('pelanggan');
         openModal('modalLoginAdmin');
-        throw new Error(res.message || 'UNAUTHORIZED');
+        throw new Error(res.message || 'Sesi admin habis, silakan login ulang.');
       }
       return res;
     }
@@ -975,9 +981,10 @@
         }
         try {
           const res = await apiPost('admin_login', { pin }, false);
-          if (!res || !res.ok || !res.token) return alert((res && res.message) || 'PIN Admin salah!');
-          setAdminToken(res.token, res.expiresAt);
-          adminTerautentikasi = true; closeModal('modalLoginAdmin'); terapkanMode('admin'); loadAllData();
+          const token = res?.token || res?.sessionToken || '';
+          if (!res || res.ok === false || !token) return alert((res && res.message) || 'PIN Admin salah!');
+          setAdminToken(token, res.expiresAt || (Date.now() + 12 * 60 * 60 * 1000));
+          adminTerautentikasi = true; setBanner(''); closeModal('modalLoginAdmin'); terapkanMode('admin'); loadAllData();
         } catch (err) { onErr(err); }
       });
 
@@ -1003,7 +1010,7 @@
         e.preventDefault();
         const p = { nama: el('pNama').value, nowa: el('pWa').value, paket: el('pPaket').value, harga: parseNominalAman(el('pHarga').value), jatuhTempo: Number(el('pJatuh').value) };
         if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(() => { closeModal('modalPelanggan'); e.target.reset(); loadAllData(); }).tambahPelanggan(p);
-        else { try { await apiPost('tambah_pelanggan', p, true); closeModal('modalPelanggan'); e.target.reset(); loadAllData(); } catch (err) { onErr(err); } }
+        else { try { const res = await apiPost('tambah_pelanggan', p, true); if (res && res.ok === false) return setBanner('Gagal tambah pelanggan: ' + (res.message || res.error || 'Ditolak')); closeModal('modalPelanggan'); e.target.reset(); loadAllData(); } catch (err) { onErr(err); } }
       });
 
       el('tPelanggan').addEventListener('change', () => {
@@ -1020,7 +1027,7 @@
         if (!info.valid) return alert(info.label);
         const payload = { idPelanggan: o.value, nama: o.dataset.nama, bulan: info.mulai, durasiBulan: info.durasi, jatuhTempo: el('tJatuhTempo').value, biayaLain: parseNominalAman(el('tBiayaLain').value), ketBiayaLain: el('tKetBiaya').value, nominal: parseNominalAman(el('tNominal').value), gabungTunggakan: el('tGabungTunggakan').checked, notifyPush: true };
         if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } }).buatTagihan(payload);
-        else { try { const res = await apiPost('buat_tagihan', payload, true); alert(res.message || 'Selesai'); if (res.success) { closeModal('modalTagihan'); loadAllData(); } } catch (err) { onErr(err); } }
+        else { try { const res = await apiPost('buat_tagihan', payload, true); alert(res.message || 'Selesai'); if (res.success !== false) { closeModal('modalTagihan'); loadAllData(); } } catch (err) { onErr(err); } }
       });
 
       el('formMassal').addEventListener('submit', async e => {
@@ -1101,7 +1108,16 @@
           tgChatId: el('cfgTgChatId').value.trim()
         };
         if (hasGas()) google.script.run.withFailureHandler(onErr).withSuccessHandler(res => { billingCfg = res; applyConfigToUI(); alert('Pengaturan tersimpan.'); }).saveBillingConfig(cfg);
-        else { try { const res = await apiPost('save_config', { config: cfg }, true); billingCfg = res.config || cfg; applyConfigToUI(); alert('Pengaturan tersimpan.'); } catch (err) { onErr(err); } }
+        else {
+          try {
+            const res = await apiPost('save_config', { config: cfg }, true);
+            if (res && res.ok === false) return setBanner('Gagal simpan pengaturan: ' + (res.message || res.error || 'Ditolak server'));
+            billingCfg = extractConfig_(res) || cfg;
+            logoDraft = billingCfg.logoDataUrl || ''; hapusLogoFlag = false;
+            bgDraft = billingCfg.bgDataUrl || ''; hapusBgFlag = false;
+            applyConfigToUI(); setBanner(''); alert('Pengaturan tersimpan.');
+          } catch (err) { onErr(err); }
+        }
       });
 
       el('formGantiPin').addEventListener('submit', async e => {
