@@ -11,6 +11,11 @@
   "description": "Aplikasi billing internet KYARRO untuk rekap tagihan pelanggan, status pembayaran, dan struk digital.",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
+  "categories": [
+    "finance",
+    "utilities",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "/billing/icon-192.png",
@@ -30,7 +35,7 @@
       "src": "/billing/screenshots/mobile-home.png",
       "sizes": "2480x1200",
       "type": "image/png",
-      "form_factor": "narrow",
+      "form_factor": "wide",
       "label": "Tampilan beranda dan daftar tagihan di ponsel"
     },
     {
@@ -39,6 +44,34 @@
       "type": "image/png",
       "form_factor": "wide",
       "label": "Tampilan rekap billing di layar lebar"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Rekap Tagihan",
+      "short_name": "Tagihan",
+      "description": "Buka daftar tagihan pelanggan dan tunggakan",
+      "url": "/billing/?view=tagihan",
+      "icons": [
+        {
+          "src": "/billing/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Struk & Bayar",
+      "short_name": "Struk",
+      "description": "Cetak struk digital dan konfirmasi pembayaran",
+      "url": "/billing/?view=struk",
+      "icons": [
+        {
+          "src": "/billing/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }
