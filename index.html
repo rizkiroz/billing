@@ -10,11 +10,14 @@
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
-    OneSignalDeferred.push(async function (OneSignal) {
-      await OneSignal.init({
-        appId: "4073d805-ea6f-4fb6-a951-e15c78e31fe2",
-        serviceWorkerParam: { scope: "/billing/" },
-        serviceWorkerPath: "/billing/OneSignalSDKWorker.js"
+    window.__oneSignalReady = new Promise((resolve) => {
+      OneSignalDeferred.push(async function (OneSignal) {
+        await OneSignal.init({
+          appId: "4073d805-ea6f-4fb6-a951-e15c78e31fe2",
+          serviceWorkerParam: { scope: "/billing/push/onesignal/" },
+          serviceWorkerPath: "push/onesignal/OneSignalSDKWorker.js"
+        });
+        resolve(OneSignal);
       });
     });
   </script>
@@ -25,6 +28,9 @@
     .card { max-width: 560px; margin: 0 auto; background: #1e293b; border-radius: 14px; padding: 20px; }
     h1 { margin: 0 0 6px; font-size: 20px; }
     p { margin: 0 0 16px; color: #cbd5e1; font-size: 14px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab-btn { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #cbd5e1; font-size: 13px; cursor: pointer; }
+    .tab-btn[aria-selected="true"] { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     input { flex: 1; min-width: 180px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; }
     button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
@@ -34,6 +40,7 @@
     .status-item { padding: 8px 10px; border-radius: 8px; background: #0f172a; border: 1px solid #334155; color: #cbd5e1; }
     .status-item[data-level="error"] { border-color: #ef4444; color: #fca5a5; }
     .status-item[data-level="ok"] { border-color: #22c55e; color: #86efac; }
+    section[data-view-panel] { margin-bottom: 12px; padding: 12px; border-radius: 10px; background: #0f172a; border: 1px solid #334155; font-size: 13px; }
     pre { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 12px; overflow: auto; max-height: 300px; }
   </style>
 </head>
@@ -42,9 +49,25 @@
     <h1>KYARRO Billing</h1>
     <p>Portal tagihan &amp; notifikasi push OneSignal.</p>
 
+    <div class="tabs" role="tablist">
+      <button class="tab-btn" type="button" data-view-tab="home" aria-selected="true">Beranda</button>
+      <button class="tab-btn" type="button" data-view-tab="tagihan" aria-selected="false">Rekap Tagihan</button>
+      <button class="tab-btn" type="button" data-view-tab="struk" aria-selected="false">Struk &amp; Bayar</button>
+    </div>
+
+    <section id="view-home" data-view-panel>
+      Ringkasan koneksi billing &amp; status subscription push aktif.
+    </section>
+    <section id="view-tagihan" data-view-panel hidden>
+      Mode <strong>Rekap Tagihan</strong> aktif. Klik <em>Muat Tagihan</em> untuk melihat daftar tagihan.
+    </section>
+    <section id="view-struk" data-view-panel hidden>
+      Mode <strong>Struk &amp; Bayar</strong> aktif. Gunakan ID pelanggan untuk cek status bayar &amp; struk.
+    </section>
+
     <div class="status-grid">
       <div id="status-billing" class="status-item" data-level="info">Tagihan: Siap</div>
-      <div id="status-push" class="status-item" data-level="info">Push: Siap</div>
+      <div id="status-push" class="status-item" data-level="info">Push: Memeriksa...</div>
     </div>
 
     <div class="row">
@@ -62,6 +85,7 @@
 
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxRbQH_EBYRa8rYJKaQD_0tdM7mK9U405VBStoqlMRSDzRQIax3GpxdFHE4hbFlNSIn/exec";
+    const STORAGE_CUSTOMER_KEY = "kyarro_customer_id";
 
     const state = {
       loadingBilling: false,
@@ -73,6 +97,7 @@
     const statusBillingEl = document.getElementById("status-billing");
     const statusPushEl = document.getElementById("status-push");
     const outputEl = document.getElementById("output");
+    const customerInput = document.getElementById("customer-id");
     const btnNotify = document.getElementById("btn-notify");
     const btnLoad = document.getElementById("btn-load");
     const btnLink = document.getElementById("btn-link");
@@ -89,6 +114,34 @@
         outputEl.textContent = JSON.stringify(state.lastPushPayload, null, 2);
       }
     }
+
+    // Sinkronisasi ?view=tagihan dan ?view=struk dari manifest shortcuts
+    const ALLOWED_VIEWS = { tagihan: "view-tagihan", struk: "view-struk" };
+    function applyShortcutView() {
+      const params = new URLSearchParams(window.location.search);
+      const requested = (params.get("view") || "").toLowerCase();
+      const activeKey = ALLOWED_VIEWS[requested] ? requested : "home";
+      const targetId = ALLOWED_VIEWS[requested] || "view-home";
+
+      document.querySelectorAll("[data-view-panel]").forEach((panel) => {
+        const isActive = panel.id === targetId;
+        panel.hidden = !isActive;
+      });
+      document.querySelectorAll("[data-view-tab]").forEach((tab) => {
+        tab.setAttribute("aria-selected", String(tab.dataset.viewTab === activeKey));
+      });
+    }
+
+    document.querySelectorAll("[data-view-tab]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const key = tab.dataset.viewTab;
+        const url = new URL(window.location.href);
+        if (key === "home") url.searchParams.delete("view");
+        else url.searchParams.set("view", key);
+        history.replaceState({}, "", url);
+        applyShortcutView();
+      });
+    });
 
     async function fetchAppsScript(url, options = {}) {
       let res;
@@ -114,6 +167,53 @@
       return parsed;
     }
 
+    async function syncPushStatus() {
+      try {
+        const OneSignal = await window.__oneSignalReady;
+        const optedIn = Boolean(OneSignal.User?.PushSubscription?.optedIn);
+        const subId = OneSignal.User?.PushSubscription?.id || "";
+        const permission = Notification.permission;
+
+        if (optedIn && subId) {
+          setStatus(statusPushEl, "Push", `Aktif (sub: ${subId.slice(0, 8)}...)`, "ok");
+        } else if (permission === "denied") {
+          setStatus(statusPushEl, "Push", "Diblokir di pengaturan browser/OS.", "error");
+        } else {
+          setStatus(statusPushEl, "Push", `Belum aktif (izin: ${permission}).`, "info");
+        }
+      } catch (err) {
+        setStatus(statusPushEl, "Push", `Gagal cek status: ${err?.message || err}`, "error");
+      }
+    }
+
+    async function syncCustomerToOneSignal(customerId, pushToSheet = false) {
+      const OneSignal = await window.__oneSignalReady;
+      await OneSignal.login(customerId);
+      await OneSignal.User.addTags({
+        portal: "kyarro-billing",
+        customer_id: customerId
+      });
+
+      const subscriptionId = OneSignal.User?.PushSubscription?.id || "";
+      localStorage.setItem(STORAGE_CUSTOMER_KEY, customerId);
+
+      if (!pushToSheet) return subscriptionId;
+
+      const data = await fetchAppsScript(APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "save_subscription",
+          customerId,
+          subscriptionId
+        })
+      });
+
+      state.lastPushPayload = data;
+      renderOutput("push");
+      return subscriptionId;
+    }
+
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("/billing/sw.js", { scope: "/billing/" })
@@ -121,22 +221,45 @@
       });
     }
 
+    window.addEventListener("DOMContentLoaded", async () => {
+      applyShortcutView();
+      const savedId = localStorage.getItem(STORAGE_CUSTOMER_KEY);
+      if (savedId && !customerInput.value) {
+        customerInput.value = savedId;
+      }
+
+      await syncPushStatus();
+
+      try {
+        const OneSignal = await window.__oneSignalReady;
+        OneSignal.User?.PushSubscription?.addEventListener("change", async (event) => {
+          await syncPushStatus();
+          const currentCustomer = customerInput.value.trim();
+          const newId = event?.current?.id;
+          if (currentCustomer && newId) {
+            try {
+              await syncCustomerToOneSignal(currentCustomer, true);
+            } catch (e) {
+              console.warn("Auto-sync subscription gagal:", e);
+            }
+          }
+        });
+
+        if (savedId) {
+          await syncCustomerToOneSignal(savedId, false);
+        }
+      } catch (err) {
+        console.warn("OneSignal listener error:", err);
+      }
+    });
+
     btnNotify.addEventListener("click", async () => {
       btnNotify.disabled = true;
       setStatus(statusPushEl, "Push", "Membuka prompt izin notifikasi...", "info");
       try {
-        await new Promise((resolve, reject) => {
-          window.OneSignalDeferred = window.OneSignalDeferred || [];
-          OneSignalDeferred.push(async (OneSignal) => {
-            try {
-              await OneSignal.Slidedown.promptPush();
-              resolve();
-            } catch (e) {
-              reject(e);
-            }
-          });
-        });
-        setStatus(statusPushEl, "Push", "Permintaan izin notifikasi dibuka.", "ok");
+        const OneSignal = await window.__oneSignalReady;
+        await OneSignal.Slidedown.promptPush();
+        await syncPushStatus();
       } catch (err) {
         setStatus(statusPushEl, "Push", `Gagal membuka prompt: ${err?.message || err}`, "error");
       } finally {
@@ -151,7 +274,8 @@
       setStatus(statusBillingEl, "Tagihan", "Memuat data...", "info");
 
       try {
-        const customerId = document.getElementById("customer-id").value.trim();
+        const customerId = customerInput.value.trim();
+        if (customerId) localStorage.setItem(STORAGE_CUSTOMER_KEY, customerId);
         const query = customerId
           ? `action=list&customerId=${encodeURIComponent(customerId)}`
           : "action=list";
@@ -173,7 +297,7 @@
 
     btnLink.addEventListener("click", async () => {
       if (state.loadingPush) return;
-      const customerId = document.getElementById("customer-id").value.trim();
+      const customerId = customerInput.value.trim();
       if (!customerId) {
         setStatus(statusPushEl, "Push", "Isi ID / Kode Pelanggan terlebih dahulu.", "error");
         return;
@@ -184,30 +308,7 @@
       setStatus(statusPushEl, "Push", "Menghubungkan subscription OneSignal...", "info");
 
       try {
-        const subscriptionId = await new Promise((resolve, reject) => {
-          window.OneSignalDeferred = window.OneSignalDeferred || [];
-          OneSignalDeferred.push(async (OneSignal) => {
-            try {
-              await OneSignal.login(customerId);
-              resolve(OneSignal.User?.PushSubscription?.id || "");
-            } catch (e) {
-              reject(e);
-            }
-          });
-        });
-
-        const data = await fetchAppsScript(APPS_SCRIPT_URL, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "save_subscription",
-            customerId,
-            subscriptionId
-          })
-        });
-
-        state.lastPushPayload = data;
-        renderOutput("push");
+        const subscriptionId = await syncCustomerToOneSignal(customerId, true);
         setStatus(
           statusPushEl,
           "Push",
