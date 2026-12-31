@@ -28,7 +28,7 @@
   "screenshots": [
     {
       "src": "/billing/screenshots/mobile-home.png",
-      "sizes": "1080x1920",
+      "sizes": "2480x1200",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Tampilan beranda dan daftar tagihan di ponsel"
