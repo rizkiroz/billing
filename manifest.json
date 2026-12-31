@@ -9,8 +9,8 @@
   "lang": "id",
   "dir": "ltr",
   "description": "Aplikasi billing internet KYARRO untuk rekap tagihan pelanggan, status pembayaran, dan struk digital.",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#ffffff",
+  "theme_color": "#000000",
   "categories": [
     "finance",
     "utilities",
