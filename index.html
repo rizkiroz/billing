@@ -88,13 +88,47 @@
 
   <script>
     const PWA_SCOPE = "/billing/";
-    const SW_URL = "/billing/sw.js";
+    // Sesuaikan jika nama file Anda pwabuilder-sw.js
+    const SW_URL = "/billing/pwabuilder-sw.js";
 
-    // Service Worker PWA (scope disamakan dengan /billing/)
+    // Service Worker PWA + auto-update SKIP_WAITING
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register(SW_URL, { scope: PWA_SCOPE })
-          .then((reg) => console.log("SW terdaftar:", reg.scope))
+        let refreshing = false;
+
+        // Muat ulang otomatis saat Service Worker baru resmi mengambil alih
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+
+        navigator.serviceWorker
+          .register(SW_URL, { scope: PWA_SCOPE })
+          .then((reg) => {
+            console.log("SW terdaftar:", reg.scope);
+
+            // 1. Jika sudah ada SW baru yang waiting, langsung aktifkan
+            if (reg.waiting) {
+              reg.waiting.postMessage({ type: "SKIP_WAITING" });
+              return;
+            }
+
+            // 2. Pantau pembaruan SW baru saat sedang diunduh/diinstal
+            reg.addEventListener("updatefound", () => {
+              const newWorker = reg.installing;
+              if (!newWorker) return;
+
+              newWorker.addEventListener("statechange", () => {
+                if (
+                  newWorker.state === "installed" &&
+                  navigator.serviceWorker.controller
+                ) {
+                  newWorker.postMessage({ type: "SKIP_WAITING" });
+                }
+              });
+            });
+          })
           .catch((err) => console.warn("Gagal daftar SW:", err));
       });
     }
