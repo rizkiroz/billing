@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.rizkiroz.twa",
+        "sha256_cert_fingerprints": ["99:D8:7A:A7:52:4E:F5:E6:A5:87:D7:55:62:D5:7F:8B:90:71:A9:A7:D1:0B:A1:16:C1:B0:7B:3F:42:7D:BF:23"]
+      }
+    }]
